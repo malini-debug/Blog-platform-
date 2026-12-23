@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Page Blog</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:Georgia,serif;max-width:640px;margin:0 auto;padding:16px;background:#f7f8fa;color:#202530;overflow-wrap:anywhere}
+input,textarea,button{font:inherit;padding:8px}
+input,textarea{width:100%;margin-bottom:8px}
+article{background:#fff;padding:16px;margin-bottom:16px;border-radius:8px}
+article p{white-space:pre-wrap}
+#msg{color:#a0142d}
+</style>
+</head>
+<body>
+<h1>Open Page</h1>
+<p id="msg" role="alert"></p>
+<form id="authForm">
+  <input id="email" type="email" placeholder="Email" aria-label="Email" required>
+  <input id="password" type="password" placeholder="Password (8+)" aria-label="Password" minlength="8" required>
+  <button value="login">Log in</button> <button value="register">Create account</button>
+</form>
+<button id="logout" hidden>Log out</button>
+<form id="postForm" hidden>
+  <h2 id="formTitle">New post</h2>
+  <input id="title" placeholder="Title" aria-label="Title" maxlength="150" required>
+  <textarea id="body" rows="5" placeholder="Write your post" aria-label="Content" maxlength="5000" required></textarea>
+  <button>Save post</button> <button type="button" id="cancel">Clear</button>
+</form>
+<main id="posts"></main>
+<script>
+const $ = id => document.getElementById(id);
+let me = null, editing = null;
+
+async function api(url, method = 'GET', body) {
+  const res = await fetch(url, {
+    method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body)
+  });
+  const data = res.status === 204 ? null : await res.json();
+  if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
+  return data;
+}
+async function run(action) {
+  $('msg').textContent = '';
+  try { await action(); await load(); }
+  catch (e) { $('msg').textContent = e.message; scrollTo(0, 0); }
+}
+function el(tag, text) {
+  const n = document.createElement(tag);
+  if (text) n.textContent = text;
+  return n;
+}
+function button(text, onClick) {
+  const b = el('button', text);
+  b.type = 'button';
+  b.onclick = onClick;
+  return b;
+}
+function reset() {
+  editing = null;
+  $('postForm').reset();
+  $('formTitle').textContent = 'New post';
+}
+
+function render(p) {
+  const a = el('article');
+  a.append(el('h2', p.title), el('small', 'By ' + p.author), el('p', p.body));
+  if (me === p.user_id) a.append(
+    button('Edit', () => {
+      editing = p.id;
+      $('title').value = p.title;
+      $('body').value = p.body;
+      $('formTitle').textContent = 'Edit post';
+      $('postForm').scrollIntoView();
+    }),
+    button('Delete', () => run(async () => { await api('/api/posts/' + p.id, 'DELETE'); reset(); })));
+  a.append(el('h3', `Comments (${p.comments.length})`));
+  for (const c of p.comments) {
+    const row = el('p', `${c.author}: ${c.body} `);
+    if (me === c.user_id) row.append(button('Delete', () => run(() => api('/api/comments/' + c.id, 'DELETE'))));
+    a.append(row);
+  }
+  if (me) {
+    const form = el('form'), input = el('input');
+    input.placeholder = 'Add a comment';
+    input.setAttribute('aria-label', 'Comment');
+    input.maxLength = 500;
+    input.required = true;
+    form.append(input, el('button', 'Comment'));
+    form.onsubmit = e => {
+      e.preventDefault();
+      run(() => api(`/api/posts/${p.id}/comments`, 'POST', { body: input.value }));
+    };
+    a.append(form);
+  }
+  return a;
+}
+
+async function load() {
+  try { me = (await api('/api/me')).id; }
+  catch (e) { if (e.status !== 401) throw e; me = null; }
+  $('authForm').hidden = !!me;
+  $('logout').hidden = $('postForm').hidden = !me;
+  $('posts').replaceChildren(...(await api('/api/posts')).map(render));
+}
+
+$('authForm').onsubmit = e => {
+  e.preventDefault();
+  run(async () => {
+    await api('/api/' + e.submitter.value, 'POST', { email: $('email').value, password: $('password').value });
+    $('authForm').reset();
+  });
+};
+$('postForm').onsubmit = e => {
+  e.preventDefault();
+  run(async () => {
+    await api(editing ? '/api/posts/' + editing : '/api/posts', editing ? 'PUT' : 'POST',
+      { title: $('title').value, body: $('body').value });
+    reset();
+  });
+};
+$('cancel').onclick = reset;
+$('logout').onclick = () => run(async () => { await api('/api/logout', 'POST'); reset(); });
+run(async () => {});
+</script>
+</body>
+</html>
